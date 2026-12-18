@@ -5,6 +5,7 @@ namespace SalvatoreCervone\BackupDatabase\Mail;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
+use SalvatoreCervone\BackupDatabase\Support\SensitiveDataRedactor;
 
 class BackupFailedMail extends Mailable
 {
@@ -32,7 +33,9 @@ class BackupFailedMail extends Mailable
     {
         if (is_string($connectionResultsOrName)) {
             $this->connectionName = $connectionResultsOrName;
-            $this->errorMessage = is_string($cleanupResultsOrError) ? $cleanupResultsOrError : '';
+            $this->errorMessage = is_string($cleanupResultsOrError)
+                ? SensitiveDataRedactor::redact($cleanupResultsOrError)
+                : '';
             $this->connectionResults = [[
                 'connection' => $this->connectionName,
                 'status' => false,
@@ -44,12 +47,27 @@ class BackupFailedMail extends Mailable
             return;
         }
 
-        $this->connectionResults = $connectionResultsOrName;
-        $this->cleanupResults = is_array($cleanupResultsOrError) ? $cleanupResultsOrError : [];
+        $this->connectionResults = array_map(function (array $item): array {
+            if (isset($item['message'])) {
+                $item['message'] = SensitiveDataRedactor::redact((string) $item['message']);
+            }
+
+            return $item;
+        }, $connectionResultsOrName);
+
+        $this->cleanupResults = is_array($cleanupResultsOrError)
+            ? array_map(function (array $item): array {
+                if (isset($item['message'])) {
+                    $item['message'] = SensitiveDataRedactor::redact((string) $item['message']);
+                }
+
+                return $item;
+            }, $cleanupResultsOrError)
+            : [];
 
         $firstFailed = collect($this->connectionResults)->first(fn ($item) => empty($item['status']));
         $this->connectionName = (string) ($firstFailed['connection'] ?? ($this->connectionResults[0]['connection'] ?? 'N/A'));
-        $this->errorMessage = (string) ($firstFailed['message'] ?? '');
+        $this->errorMessage = SensitiveDataRedactor::redact((string) ($firstFailed['message'] ?? ''));
     }
 
     public function build()
@@ -69,7 +87,7 @@ class BackupFailedMail extends Mailable
 
             $connection = e((string) ($item['connection'] ?? 'N/A'));
             $file = e((string) ($item['file'] ?? '-'));
-            $message = e((string) ($item['message'] ?? ''));
+            $message = e(SensitiveDataRedactor::redact((string) ($item['message'] ?? '')));
 
             $rows .= <<<HTML
             <tr>
@@ -88,7 +106,7 @@ class BackupFailedMail extends Mailable
                 $ok = ! empty($cleanup['status']);
                 $icon = $ok ? '&#10003;' : '&#10007;';
                 $color = $ok ? '#065f46' : '#991b1b';
-                $msg = e((string) ($cleanup['message'] ?? ''));
+                $msg = e(SensitiveDataRedactor::redact((string) ($cleanup['message'] ?? '')));
                 $cleanupItems .= "<li style=\"margin-bottom: 4px; color: {$color};\">{$icon} {$msg}</li>";
             }
 

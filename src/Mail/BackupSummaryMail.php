@@ -5,6 +5,7 @@ namespace SalvatoreCervone\BackupDatabase\Mail;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
+use SalvatoreCervone\BackupDatabase\Support\SensitiveDataRedactor;
 
 class BackupSummaryMail extends Mailable
 {
@@ -26,8 +27,21 @@ class BackupSummaryMail extends Mailable
      */
     public function __construct(array $connectionResults, array $cleanupResults = [])
     {
-        $this->connectionResults = $connectionResults;
-        $this->cleanupResults = $cleanupResults;
+        $this->connectionResults = array_map(function (array $item): array {
+            if (isset($item['message'])) {
+                $item['message'] = SensitiveDataRedactor::redact((string) $item['message']);
+            }
+
+            return $item;
+        }, $connectionResults);
+
+        $this->cleanupResults = array_map(function (array $item): array {
+            if (isset($item['message'])) {
+                $item['message'] = SensitiveDataRedactor::redact((string) $item['message']);
+            }
+
+            return $item;
+        }, $cleanupResults);
     }
 
     public function build()
@@ -63,7 +77,7 @@ class BackupSummaryMail extends Mailable
 
             $connection = e((string) ($item['connection'] ?? 'N/A'));
             $file = e((string) ($item['file'] ?? '-'));
-            $message = e((string) ($item['message'] ?? ''));
+            $message = e(SensitiveDataRedactor::redact((string) ($item['message'] ?? '')));
 
             $rows .= <<<HTML
             <tr>
@@ -80,7 +94,7 @@ class BackupSummaryMail extends Mailable
             $cleanupItems = '';
             foreach ($this->cleanupResults as $cleanup) {
                 $icon = ! empty($cleanup['status']) ? '&#10003;' : '&#10007;';
-                $msg = e((string) ($cleanup['message'] ?? ''));
+                $msg = e(SensitiveDataRedactor::redact((string) ($cleanup['message'] ?? '')));
                 $cleanupItems .= "<li style=\"margin-bottom: 4px;\">{$icon} {$msg}</li>";
             }
 

@@ -5,6 +5,7 @@ namespace SalvatoreCervone\BackupDatabase\Mail;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
+use SalvatoreCervone\BackupDatabase\Support\SensitiveDataRedactor;
 
 class BackupSuccessMail extends Mailable
 {
@@ -20,7 +21,13 @@ class BackupSuccessMail extends Mailable
      */
     public function __construct(array $backups)
     {
-        $this->backups = $backups;
+        $this->backups = array_map(function (array $item): array {
+            if (isset($item['message'])) {
+                $item['message'] = SensitiveDataRedactor::redact((string) $item['message']);
+            }
+
+            return $item;
+        }, $backups);
     }
 
     public function build()
@@ -32,7 +39,7 @@ class BackupSuccessMail extends Mailable
         foreach ($this->backups as $item) {
             $connection = e((string) ($item['connection'] ?? 'N/A'));
             $file = e((string) ($item['file'] ?? '-'));
-            $message = e((string) ($item['message'] ?? 'Completato'));
+            $message = e(SensitiveDataRedactor::redact((string) ($item['message'] ?? 'Completato')));
 
             $rows .= <<<HTML
             <tr>

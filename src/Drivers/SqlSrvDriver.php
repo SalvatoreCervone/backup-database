@@ -3,11 +3,14 @@
 namespace SalvatoreCervone\BackupDatabase\Drivers;
 
 use Carbon\Carbon;
+use Illuminate\Process\Exceptions\ProcessTimedOutException as IlluminateProcessTimedOutException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use SalvatoreCervone\BackupDatabase\Contracts\BackupDriver;
 use SalvatoreCervone\BackupDatabase\Exceptions\DriverException;
 use SalvatoreCervone\BackupDatabase\Support\EncodingHelper;
+use SalvatoreCervone\BackupDatabase\Support\SensitiveDataRedactor;
+use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyProcessTimedOutException;
 
 class SqlSrvDriver implements BackupDriver
 {
@@ -42,18 +45,23 @@ class SqlSrvDriver implements BackupDriver
 
         Log::info("SqlSrvDriver: Esecuzione backup per {$dbname} con script: {$script}");
 
-        $result = Process::run([
-            $binPath,
-            '-S', $dbhost,
-            '-U', $username,
-            '-P', $password,
-            '-C',
-            '-b',
-            '-Q', $script,
-        ]);
+        try {
+            $result = Process::env([
+                'SQLCMDPASSWORD' => (string) ($password ?? ''),
+            ])->run([
+                $binPath,
+                '-S', $dbhost,
+                '-U', $username,
+                '-C',
+                '-b',
+                '-Q', $script,
+            ]);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException $e) {
+            throw new DriverException("Timeout durante il backup MSSQL per il database {$dbname}.", 0, $e);
+        }
 
-        $output = EncodingHelper::toUtf8(trim($result->output()));
-        $errorOutput = EncodingHelper::toUtf8(trim($result->errorOutput()));
+        $output = SensitiveDataRedactor::redact(EncodingHelper::toUtf8(trim($result->output())), [$password]);
+        $errorOutput = SensitiveDataRedactor::redact(EncodingHelper::toUtf8(trim($result->errorOutput())), [$password]);
         $fullOutput = trim($output.($errorOutput ? "\n".$errorOutput : ''));
 
         Log::info("SqlSrvDriver output per {$dbname}: ".($fullOutput ?: '(nessun output)'));
@@ -95,18 +103,23 @@ class SqlSrvDriver implements BackupDriver
 
         Log::info("SqlSrvDriver: Avvio ripristino per {$dbname} da {$backupFilePath} con script: {$script}");
 
-        $result = Process::run([
-            $binPath,
-            '-S', $dbhost,
-            '-U', $username,
-            '-P', $password,
-            '-C',
-            '-b',
-            '-Q', $script,
-        ]);
+        try {
+            $result = Process::env([
+                'SQLCMDPASSWORD' => (string) ($password ?? ''),
+            ])->run([
+                $binPath,
+                '-S', $dbhost,
+                '-U', $username,
+                '-C',
+                '-b',
+                '-Q', $script,
+            ]);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException $e) {
+            throw new DriverException("Timeout durante il ripristino MSSQL per il database {$dbname}.", 0, $e);
+        }
 
-        $output = EncodingHelper::toUtf8(trim($result->output()));
-        $errorOutput = EncodingHelper::toUtf8(trim($result->errorOutput()));
+        $output = SensitiveDataRedactor::redact(EncodingHelper::toUtf8(trim($result->output())), [$password]);
+        $errorOutput = SensitiveDataRedactor::redact(EncodingHelper::toUtf8(trim($result->errorOutput())), [$password]);
         $fullOutput = trim($output.($errorOutput ? "\n".$errorOutput : ''));
 
         Log::info("SqlSrvDriver output ripristino per {$dbname}: ".($fullOutput ?: '(nessun output)'));
@@ -150,14 +163,22 @@ class SqlSrvDriver implements BackupDriver
 
         Log::info("SqlSrvDriver: Verifica integrità backup da {$backupFilePath}");
 
-        $result = Process::run([
-            $binPath,
-            '-S', $dbhost,
-            '-U', $username,
-            '-P', $password,
-            '-C',
-            '-Q', $script,
-        ]);
+        try {
+            $result = Process::env([
+                'SQLCMDPASSWORD' => (string) ($password ?? ''),
+            ])->run([
+                $binPath,
+                '-S', $dbhost,
+                '-U', $username,
+                '-C',
+                '-Q', $script,
+            ]);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException) {
+            return [
+                'status' => false,
+                'message' => 'Verifica fallita: timeout durante la verifica del backup MSSQL.',
+            ];
+        }
 
         if ($result->successful()) {
             return [
@@ -166,9 +187,14 @@ class SqlSrvDriver implements BackupDriver
             ];
         }
 
+        $error = SensitiveDataRedactor::redact(
+            EncodingHelper::toUtf8($result->errorOutput() ?: 'Backup corrotto o non leggibile.'),
+            [$password]
+        );
+
         return [
             'status' => false,
-            'message' => 'Verifica fallita: '.EncodingHelper::toUtf8($result->errorOutput() ?: 'Backup corrotto o non leggibile.'),
+            'message' => 'Verifica fallita: '.$error,
         ];
     }
 

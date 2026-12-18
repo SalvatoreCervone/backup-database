@@ -3,11 +3,14 @@
 namespace SalvatoreCervone\BackupDatabase\Drivers;
 
 use Carbon\Carbon;
+use Illuminate\Process\Exceptions\ProcessTimedOutException as IlluminateProcessTimedOutException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use SalvatoreCervone\BackupDatabase\Contracts\BackupDriver;
 use SalvatoreCervone\BackupDatabase\Exceptions\DriverException;
 use SalvatoreCervone\BackupDatabase\Support\EncodingHelper;
+use SalvatoreCervone\BackupDatabase\Support\SensitiveDataRedactor;
+use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyProcessTimedOutException;
 
 class MySqlDriver implements BackupDriver
 {
@@ -28,15 +31,20 @@ class MySqlDriver implements BackupDriver
 
         Log::info("MySqlDriver: Esecuzione backup per {$dbname}");
 
-        $result = Process::run([
-            $binPath,
-            "--user={$username}",
-            "--password={$password}",
-            "--host={$dbhost}",
-            "--port={$dbport}",
-            "--result-file={$fullDestination}",
-            $dbname,
-        ]);
+        try {
+            $result = Process::env([
+                'MYSQL_PWD' => (string) ($password ?? ''),
+            ])->run([
+                $binPath,
+                "--user={$username}",
+                "--host={$dbhost}",
+                "--port={$dbport}",
+                "--result-file={$fullDestination}",
+                $dbname,
+            ]);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException $e) {
+            throw new DriverException("Timeout durante il backup MySQL per il database {$dbname}.", 0, $e);
+        }
 
         if ($result->successful()) {
             return [
@@ -46,7 +54,10 @@ class MySqlDriver implements BackupDriver
             ];
         }
 
-        $error = EncodingHelper::toUtf8(trim($result->errorOutput() ?: $result->output()) ?: 'Errore durante il backup MySQL.');
+        $error = SensitiveDataRedactor::redact(
+            EncodingHelper::toUtf8(trim($result->errorOutput() ?: $result->output()) ?: 'Errore durante il backup MySQL.'),
+            [$password]
+        );
         throw new DriverException($error);
     }
 
@@ -67,15 +78,20 @@ class MySqlDriver implements BackupDriver
         // the shell's file redirection, keeping memory usage constant.
         $escapedFile = escapeshellarg($backupFilePath);
         $escapedUser = escapeshellarg($username);
-        $escapedPass = escapeshellarg($password);
         $escapedHost = escapeshellarg($dbhost);
         $escapedPort = escapeshellarg($dbport);
         $escapedDb = escapeshellarg($dbname);
         $escapedBin = escapeshellarg($binPath);
 
-        $command = "{$escapedBin} --user={$escapedUser} --password={$escapedPass} --host={$escapedHost} --port={$escapedPort} {$escapedDb} < {$escapedFile}";
+        $command = "{$escapedBin} --user={$escapedUser} --host={$escapedHost} --port={$escapedPort} {$escapedDb} < {$escapedFile}";
 
-        $result = Process::run($command);
+        try {
+            $result = Process::env([
+                'MYSQL_PWD' => (string) ($password ?? ''),
+            ])->run($command);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException $e) {
+            throw new DriverException("Timeout durante il ripristino MySQL per il database {$dbname}.", 0, $e);
+        }
 
         if ($result->successful()) {
             return [
@@ -84,7 +100,10 @@ class MySqlDriver implements BackupDriver
             ];
         }
 
-        $error = EncodingHelper::toUtf8($result->errorOutput() ?: 'Errore durante il ripristino MySQL.');
+        $error = SensitiveDataRedactor::redact(
+            EncodingHelper::toUtf8($result->errorOutput() ?: 'Errore durante il ripristino MySQL.'),
+            [$password]
+        );
         throw new DriverException($error);
     }
 }

@@ -2,10 +2,13 @@
 
 namespace SalvatoreCervone\BackupDatabase\Drivers\Filesystem;
 
+use Illuminate\Process\Exceptions\ProcessTimedOutException as IlluminateProcessTimedOutException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use SalvatoreCervone\BackupDatabase\Contracts\FilesystemDriver;
 use SalvatoreCervone\BackupDatabase\Exceptions\SmbException;
+use SalvatoreCervone\BackupDatabase\Support\SensitiveDataRedactor;
+use Symfony\Component\Process\Exception\ProcessTimedOutException as SymfonyProcessTimedOutException;
 
 class LinuxSmbDriver implements FilesystemDriver
 {
@@ -53,15 +56,21 @@ class LinuxSmbDriver implements FilesystemDriver
 
         $smbCmd = "{$cdCommand}ls";
 
-        $result = Process::run([
-            $this->binPath,
-            "//{$details['host']}/{$details['share']}",
-            '-U', "{$this->user}%{$this->password}",
-            '-c', $smbCmd,
-        ]);
+        try {
+            $result = Process::env([
+                'PASSWD' => $this->password,
+            ])->run([
+                $this->binPath,
+                "//{$details['host']}/{$details['share']}",
+                '-U', $this->user,
+                '-c', $smbCmd,
+            ]);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException $e) {
+            throw new SmbException('Timeout durante SMB ls.', 0, $e);
+        }
 
         if ($result->failed()) {
-            $error = trim($result->errorOutput() ?: $result->output());
+            $error = SensitiveDataRedactor::redact(trim($result->errorOutput() ?: $result->output()), [$this->password]);
             throw new SmbException('SMB ls fallito: '.$error);
         }
 
@@ -82,18 +91,27 @@ class LinuxSmbDriver implements FilesystemDriver
             return false;
         }
 
-        $result = Process::run([
-            $this->binPath,
-            "//{$details['host']}/{$details['share']}",
-            '-U', "{$this->user}%{$this->password}",
-            '-c', "del \"{$winPath}\"",
-        ]);
+        try {
+            $result = Process::env([
+                'PASSWD' => $this->password,
+            ])->run([
+                $this->binPath,
+                "//{$details['host']}/{$details['share']}",
+                '-U', $this->user,
+                '-c', "del \"{$winPath}\"",
+            ]);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException) {
+            Log::warning("LinuxSmbDriver: timeout durante del per {$winPath}.");
+
+            return false;
+        }
 
         if ($result->successful()) {
             return true;
         }
 
-        Log::warning("LinuxSmbDriver: del fallito per {$winPath}: ".trim($result->errorOutput() ?: $result->output()));
+        $error = SensitiveDataRedactor::redact(trim($result->errorOutput() ?: $result->output()), [$this->password]);
+        Log::warning("LinuxSmbDriver: del fallito per {$winPath}: ".$error);
 
         return false;
     }
@@ -120,28 +138,48 @@ class LinuxSmbDriver implements FilesystemDriver
         if ($targetDirUnix !== '.' && $targetDirUnix !== '' && $targetDirUnix !== '/') {
             $targetDirWin = str_replace('/', '\\', $targetDirUnix);
 
-            $mkdirResult = Process::run([
-                $this->binPath,
-                "//{$details['host']}/{$details['share']}",
-                '-U', "{$this->user}%{$this->password}",
-                '-c', "mkdir \"{$targetDirWin}\"",
-            ]);
+            try {
+                $mkdirResult = Process::env([
+                    'PASSWD' => $this->password,
+                ])->run([
+                    $this->binPath,
+                    "//{$details['host']}/{$details['share']}",
+                    '-U', $this->user,
+                    '-c', "mkdir \"{$targetDirWin}\"",
+                ]);
 
-            $mkdirOutput = trim($mkdirResult->errorOutput().' '.$mkdirResult->output());
-            if ($mkdirResult->failed() && ! str_contains($mkdirOutput, 'NT_STATUS_OBJECT_NAME_COLLISION')) {
-                Log::warning("LinuxSmbDriver: mkdir fallito per {$targetDirWin}: {$mkdirOutput}");
+                $mkdirOutput = SensitiveDataRedactor::redact(
+                    trim($mkdirResult->errorOutput().' '.$mkdirResult->output()),
+                    [$this->password]
+                );
+                if ($mkdirResult->failed() && ! str_contains($mkdirOutput, 'NT_STATUS_OBJECT_NAME_COLLISION')) {
+                    Log::warning("LinuxSmbDriver: mkdir fallito per {$targetDirWin}: {$mkdirOutput}");
+                }
+            } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException) {
+                Log::warning("LinuxSmbDriver: timeout durante mkdir per {$targetDirWin}.");
             }
         }
 
-        $renameResult = Process::run([
-            $this->binPath,
-            "//{$details['host']}/{$details['share']}",
-            '-U', "{$this->user}%{$this->password}",
-            '-c', "rename \"{$sourceWinPath}\" \"{$targetWinPath}\"",
-        ]);
+        try {
+            $renameResult = Process::env([
+                'PASSWD' => $this->password,
+            ])->run([
+                $this->binPath,
+                "//{$details['host']}/{$details['share']}",
+                '-U', $this->user,
+                '-c', "rename \"{$sourceWinPath}\" \"{$targetWinPath}\"",
+            ]);
+        } catch (IlluminateProcessTimedOutException|SymfonyProcessTimedOutException) {
+            Log::warning("LinuxSmbDriver: timeout durante rename da {$sourceWinPath} a {$targetWinPath}.");
+
+            return false;
+        }
 
         if (! $renameResult->successful()) {
-            $renameOutput = trim($renameResult->errorOutput().' '.$renameResult->output());
+            $renameOutput = SensitiveDataRedactor::redact(
+                trim($renameResult->errorOutput().' '.$renameResult->output()),
+                [$this->password]
+            );
             Log::warning("LinuxSmbDriver: rename fallito da {$sourceWinPath} a {$targetWinPath}: {$renameOutput}");
 
             return false;

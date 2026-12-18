@@ -10,6 +10,7 @@ use SalvatoreCervone\BackupDatabase\Exceptions\BackupException;
 use SalvatoreCervone\BackupDatabase\Security\PathValidator;
 use SalvatoreCervone\BackupDatabase\Support\BackupNotifier;
 use SalvatoreCervone\BackupDatabase\Support\EncodingHelper;
+use SalvatoreCervone\BackupDatabase\Support\SensitiveDataRedactor;
 use SalvatoreCervone\BackupDatabase\Support\TrashSettingsManager;
 
 class BackupDatabase
@@ -62,11 +63,20 @@ class BackupDatabase
                 $this->ensureDirectoryExists($dbConfig['destinationpath']);
 
                 $backupResult = $driver->backup($dbConfig);
+                if (isset($backupResult['message'])) {
+                    $backupResult['message'] = SensitiveDataRedactor::redact(
+                        EncodingHelper::toUtf8((string) $backupResult['message']),
+                        [$dbConfig['db_password'] ?? null]
+                    );
+                }
                 $results[] = $backupResult;
 
                 if ($backupResult['status']) {
                     $file = $backupResult['file'] ?? null;
-                    $message = EncodingHelper::toUtf8((string) ($backupResult['message'] ?? 'Backup completato'));
+                    $message = SensitiveDataRedactor::redact(
+                        EncodingHelper::toUtf8((string) ($backupResult['message'] ?? 'Backup completato')),
+                        [$dbConfig['db_password'] ?? null]
+                    );
                     $this->logOperation('BACKUP SUCCESS', "Connessione: {$connectionName} - File: {$file}");
 
                     $connectionResults[] = [
@@ -84,7 +94,10 @@ class BackupDatabase
                         $results = array_merge($results, $combinedCleanup);
                     } catch (\Exception $cleanupException) {
                         $hasFailures = true;
-                        $cleanupError = EncodingHelper::toUtf8($cleanupException->getMessage());
+                        $cleanupError = SensitiveDataRedactor::redact(
+                            EncodingHelper::toUtf8($cleanupException->getMessage()),
+                            [$dbConfig['db_password'] ?? null]
+                        );
                         Log::error("BackupDatabase Cleanup Error [{$connectionName}]: ".$cleanupError);
                         $this->logOperation('CLEANUP ERROR', "Connessione: {$connectionName} - Errore: ".$cleanupError);
                         $cleanupFailure = ['status' => false, 'message' => "{$connectionName}: {$cleanupError}"];
@@ -93,7 +106,10 @@ class BackupDatabase
                     }
                 } else {
                     $hasFailures = true;
-                    $errorMsg = EncodingHelper::toUtf8((string) ($backupResult['message'] ?? 'Unknown error'));
+                    $errorMsg = SensitiveDataRedactor::redact(
+                        EncodingHelper::toUtf8((string) ($backupResult['message'] ?? 'Unknown error')),
+                        [$dbConfig['db_password'] ?? null]
+                    );
                     $this->logOperation('BACKUP FAILED', "Connessione: {$connectionName} - Errore: ".$errorMsg);
 
                     $connectionResults[] = [
@@ -106,7 +122,10 @@ class BackupDatabase
 
             } catch (\Exception $e) {
                 $hasFailures = true;
-                $errorMsg = EncodingHelper::toUtf8($e->getMessage());
+                $errorMsg = SensitiveDataRedactor::redact(
+                    EncodingHelper::toUtf8($e->getMessage()),
+                    [$dbConfig['db_password'] ?? null]
+                );
                 Log::error("BackupDatabase Error [{$connectionName}]: ".$errorMsg);
                 $this->logOperation('BACKUP ERROR', "Connessione: {$connectionName} - Exception: ".$errorMsg);
 
@@ -175,7 +194,10 @@ class BackupDatabase
             ];
 
         } catch (\Exception $e) {
-            $errorMsg = EncodingHelper::toUtf8($e->getMessage());
+            $errorMsg = SensitiveDataRedactor::redact(
+                EncodingHelper::toUtf8($e->getMessage()),
+                [$dbConfig['db_password'] ?? null]
+            );
             Log::error("Restore Error [{$connectionName}]: ".$errorMsg);
             $this->logOperation('RESTORE FAILED', "Connessione: {$connectionName} - File: {$fileName} - Errore: ".$errorMsg);
 
@@ -655,7 +677,7 @@ class BackupDatabase
 
         $logPath = storage_path('logs/backup-database-'.date('Y-m-d').'.log');
         $timestamp = date('Y-m-d H:i:s');
-        $cleanMessage = EncodingHelper::toUtf8($message);
+        $cleanMessage = SensitiveDataRedactor::redact(EncodingHelper::toUtf8($message));
         $logEntry = "[{$timestamp}] [{$type}] {$cleanMessage}".PHP_EOL;
 
         try {

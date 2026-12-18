@@ -138,11 +138,12 @@ class BackupNotifier
                 'smtp_source' => $effective['source'],
             ];
         } catch (\Exception $e) {
-            Log::error('BackupDatabase: Errore invio email di test: '.$e->getMessage());
+            $safeError = SensitiveDataRedactor::redact($e->getMessage(), [$effective['password'] ?? null]);
+            Log::error('BackupDatabase: Errore invio email di test: '.$safeError);
 
             return [
                 'status' => false,
-                'message' => 'Errore invio email di test: '.$e->getMessage(),
+                'message' => 'Errore invio email di test: '.$safeError,
                 'smtp_source' => $effective['source'],
             ];
         }
@@ -263,13 +264,14 @@ class BackupNotifier
                 'error' => null,
             ]);
         } catch (\Throwable $e) {
+            $safeError = SensitiveDataRedactor::redact($e->getMessage(), [$effective['password'] ?? null]);
             $this->history->record([
                 'type' => $resolvedType,
                 'subject' => $subject,
                 'recipients' => $recipients,
                 'smtp_source' => $effective['source'],
                 'status' => 'failed',
-                'error' => $e->getMessage(),
+                'error' => $safeError,
             ]);
 
             throw $e;
